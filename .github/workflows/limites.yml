@@ -1,0 +1,36 @@
+name: Mapas de límites de velocidad
+
+on:
+  schedule:
+    - cron: "17 3 * * 1"     # cada lunes de madrugada
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalar osmium
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool
+      - name: Generar paquetes
+        run: |
+          mkdir -p out
+          for r in cataluna aragon valencia; do
+            curl -sSfL -o $r.pbf https://download.geofabrik.de/europe/spain/$r-latest.osm.pbf
+            osmium tags-filter $r.pbf w/highway w/maxspeed -o $r-f.pbf --overwrite
+            osmium export $r-f.pbf -f geojsonseq -o $r.geojsonseq --overwrite --geometry-types=linestring -a type
+            python3 tools/build_pack.py $r.geojsonseq out/$r.mtl
+            rm -f $r.pbf $r-f.pbf $r.geojsonseq
+          done
+          ls -la out
+      - name: Publicar (enlace fijo /releases/latest/download/<region>.mtl)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: limites-${{ github.run_number }}
+          name: Límites de velocidad (${{ github.run_number }})
+          body: "Límites de velocidad de OpenStreetMap para Moto TFT. Datos © OpenStreetMap contributors, ODbL 1.0."
+          make_latest: true
+          files: out/*.mtl
