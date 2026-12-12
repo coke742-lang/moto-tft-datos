@@ -18,14 +18,23 @@ jobs:
       - name: Generar paquetes
         run: |
           mkdir -p out
-          for r in cataluna aragon valencia; do
-            curl -sSfL -o $r.pbf https://download.geofabrik.de/europe/spain/$r-latest.osm.pbf
+          # nombre|ruta en Geofabrik
+          REGIONES="cataluna|europe/spain/cataluna andorra|europe/andorra aragon|europe/spain/aragon valencia|europe/spain/valencia
+            andalucia|europe/spain/andalucia asturias|europe/spain/asturias cantabria|europe/spain/cantabria
+            castilla-la-mancha|europe/spain/castilla-la-mancha castilla-y-leon|europe/spain/castilla-y-leon
+            extremadura|europe/spain/extremadura galicia|europe/spain/galicia islas-baleares|europe/spain/islas-baleares
+            la-rioja|europe/spain/la-rioja madrid|europe/spain/madrid murcia|europe/spain/murcia navarra|europe/spain/navarra
+            pais-vasco|europe/spain/pais-vasco ceuta|europe/spain/ceuta melilla|europe/spain/melilla canarias|africa/canary-islands"
+          for item in $REGIONES; do
+            r=${item%%|*}; path=${item#*|}
+            if ! curl -sSfL -o $r.pbf https://download.geofabrik.de/$path-latest.osm.pbf; then echo "::warning::$r no se pudo descargar"; continue; fi
             osmium tags-filter $r.pbf w/highway w/maxspeed -o $r-f.pbf --overwrite
             osmium export $r-f.pbf -f geojsonseq -o $r.geojsonseq --overwrite --geometry-types=linestring -a type
             python3 tools/build_pack.py $r.geojsonseq out/$r.mtl
             rm -f $r.pbf $r-f.pbf $r.geojsonseq
           done
           ls -la out
+          du -ch out/*.mtl | tail -1
       - name: Publicar (enlace fijo /releases/latest/download/<region>.mtl)
         uses: softprops/action-gh-release@v2
         with:
