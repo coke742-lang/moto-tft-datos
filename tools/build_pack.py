@@ -3,11 +3,11 @@
 Genera un paquete de límites de velocidad (formato MTL1) a partir de un GeoJSONSeq de vías OSM
 (salida de: osmium tags-filter w/highway w/maxspeed | osmium export -f geojsonseq).
 
-Formato MTL1 (little endian):
-  b"MTL1"  float32 tile_deg  int32 n_tiles
+Formato MTL2 (little endian):
+  b"MTL2"  float32 tile_deg  int32 n_tiles
   n_tiles × (int32 tx, int32 ty, int64 offset, int32 length)
   datos de cada tile comprimidos con zlib: repetido
-    uint8 limit, uint16 npts, int32 lat0, int32 lon0, (int16 dlat, int16 dlon) × (npts-1)
+    uint8 limit (0 = sin dato), uint8 clase, uint16 npts, int32 lat0, int32 lon0, (int16 dlat, int16 dlon) × (npts-1)
   (coordenadas en 1e-5 grados; un tramo se corta si un salto no cabe en int16)
 Datos: © OpenStreetMap contributors, ODbL 1.0.
 """
@@ -15,6 +15,10 @@ import json, math, struct, sys, zlib
 from collections import defaultdict
 
 TILE = 0.05
+# clase de vía: sirve para no confundir una calle del barrio con la autovía de al lado
+CLASS = {"motorway": 1, "trunk": 2, "primary": 3, "secondary": 4, "tertiary": 5, "unclassified": 6,
+         "residential": 7, "living_street": 8, "motorway_link": 10, "trunk_link": 10, "primary_link": 11,
+         "secondary_link": 11, "tertiary_link": 11}
 
 def parse_limit(s):
     if not s: return 0
@@ -52,12 +56,14 @@ def main(src, dst):
             ft = json.loads(line)
             g = ft.get("geometry") or {}
             if g.get("type") != "LineString": continue
-            lim = parse_limit((ft.get("properties") or {}).get("maxspeed"))
-            if not lim: continue
+            props = ft.get("properties") or {}
+            cls = CLASS.get(props.get("highway"), 0)
+            if not cls: continue
+            lim = parse_limit(props.get("maxspeed"))
             ways += 1
             for pc in pieces(g["coordinates"]):
                 lats = [p[0] for p in pc]; lons = [p[1] for p in pc]
-                rec = bytearray(struct.pack("<BHii", lim, len(pc), pc[0][0], pc[0][1]))
+                rec = bytearray(struct.pack("<BBHii", lim, cls, len(pc), pc[0][0], pc[0][1]))
                 for a, b in zip(pc, pc[1:]):
                     rec += struct.pack("<hh", b[0] - a[0], b[1] - a[1])
                 t0x = math.floor(min(lons) / 1e5 / TILE); t1x = math.floor(max(lons) / 1e5 / TILE)
@@ -69,7 +75,7 @@ def main(src, dst):
     blobs = [zlib.compress(bytes(tiles[k]), 9) for k in keys]
     head = 4 + 4 + 4 + len(keys) * 20
     with open(dst, "wb") as o:
-        o.write(b"MTL1" + struct.pack("<fi", TILE, len(keys)))
+        o.write(b"MTL2" + struct.pack("<fi", TILE, len(keys)))
         off = head
         for k, b in zip(keys, blobs):
             o.write(struct.pack("<iiqi", k[0], k[1], off, len(b)))
