@@ -27,13 +27,15 @@ jobs:
             pais-vasco|europe/spain/pais-vasco ceuta|europe/spain/ceuta melilla|europe/spain/melilla canarias|africa/canary-islands"
           for item in $REGIONES; do
             r=${item%%|*}; path=${item#*|}
-            if ! curl -sSfL -o $r.pbf https://download.geofabrik.de/$path-latest.osm.pbf; then echo "::warning::$r no se pudo descargar"; continue; fi
+            if ! curl -sSfL --retry 5 --retry-delay 20 --retry-all-errors -o $r.pbf https://download.geofabrik.de/$path-latest.osm.pbf; then echo "::warning::$r no se pudo descargar"; continue; fi
             osmium tags-filter $r.pbf w/highway=motorway,trunk,primary,secondary,tertiary,unclassified,residential,living_street,motorway_link,trunk_link,primary_link,secondary_link,tertiary_link -o $r-f.pbf --overwrite
             osmium export $r-f.pbf -f geojsonseq -o $r.geojsonseq --overwrite --geometry-types=linestring
             python3 tools/build_pack.py $r.geojsonseq out/$r.mtl
             rm -f $r.pbf $r-f.pbf $r.geojsonseq
           done
           ls -la out
+          # sin paquetes no se publica nada: una release vacía dejaría a la app sin «latest» que bajar
+          n=$(ls out/*.mtl 2>/dev/null | wc -l); if [ "$n" -lt 15 ]; then echo "::error::Solo $n paquetes, no publico"; exit 1; fi
           du -ch out/*.mtl | tail -1
       - name: Publicar (enlace fijo /releases/latest/download/<region>.mtl)
         uses: softprops/action-gh-release@v2
