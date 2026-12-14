@@ -20,6 +20,27 @@ CLASS = {"motorway": 1, "trunk": 2, "primary": 3, "secondary": 4, "tertiary": 5,
          "residential": 7, "living_street": 8, "motorway_link": 10, "trunk_link": 10, "primary_link": 11,
          "secondary_link": 11, "tertiary_link": 11}
 
+# Correcciones a mano cuando OSM está mal (comprobadas en la carretera por Jorge).
+# Se aplican a las vías de esa clase y ese límite que caen ENTERAS dentro de la caja y van en ese rumbo
+# (rumbo del primer al último punto, en grados: así se corrige solo un sentido de una autovía).
+# Mejor aún: corregirlo también en openstreetmap.org, y cuando OSM esté bien, quitar la línea.
+CORRECTIONS = [
+    # 2026-12-14 · A-7 Vilaseca → La Canonja (sentido Tarragona): OSM pone 100, las señales 120
+    dict(highway="motorway", lat=(41.118, 41.130), lon=(1.1620, 1.1925), bearing=(45, 135), old=100, new=120),
+]
+
+def bearing(a, b):
+    p1, p2 = math.radians(a[1]), math.radians(b[1]); dl = math.radians(b[0] - a[0])
+    y = math.sin(dl) * math.cos(p2); x = math.cos(p1) * math.sin(p2) - math.sin(p1) * math.cos(p2) * math.cos(dl)
+    return (math.degrees(math.atan2(y, x)) + 360) % 360
+
+def corrected(highway, lim, coords):
+    for c in CORRECTIONS:
+        if c["highway"] != highway or c["old"] != lim: continue
+        if not all(c["lat"][0] <= la <= c["lat"][1] and c["lon"][0] <= lo <= c["lon"][1] for lo, la in coords): continue
+        if c["bearing"][0] <= bearing(coords[0], coords[-1]) <= c["bearing"][1]: return c["new"]
+    return lim
+
 def parse_limit(s):
     if not s: return 0
     s = s.strip().lower()
@@ -59,7 +80,7 @@ def main(src, dst):
             props = ft.get("properties") or {}
             cls = CLASS.get(props.get("highway"), 0)
             if not cls: continue
-            lim = parse_limit(props.get("maxspeed"))
+            lim = corrected(props.get("highway"), parse_limit(props.get("maxspeed")), g["coordinates"])
             ways += 1
             for pc in pieces(g["coordinates"]):
                 lats = [p[0] for p in pc]; lons = [p[1] for p in pc]
