@@ -54,6 +54,50 @@ def parse_limit(s):
     except Exception:
         return 0
 
+def tag_limit(p):
+    """Límite de la vía. Si no hay maxspeed, otras etiquetas de OSM que también lo dicen (nada inventado)."""
+    v = parse_limit(p.get("maxspeed"))
+    if v: return v, "maxspeed"
+    fb = [parse_limit(p.get(k)) for k in ("maxspeed:forward", "maxspeed:backward")]
+    fb = [x for x in fb if x]
+    if fb: return min(fb), "por sentido"          # distinto en cada sentido: el más bajo, por prudencia
+    for k in ("maxspeed:type", "source:maxspeed", "zone:maxspeed", "zone:traffic"):
+        t = (p.get(k) or "").strip().lower()
+        # «rural/urban» sueltos no: el límite real depende de carriles y señales
+        if t in ("es:zone30", "es:30", "es:zone:30"): return 30, "zona"
+        if t in ("es:living_street", "es:20", "es:zone:20"): return 20, "zona"
+    return 0, ""
+
+def fill_gaps(rows, max_m=600, max_lim=60):
+    """Hueco corto entre dos tramos de la MISMA carretera (ref o nombre) con el mismo límite: se rellena."""
+    ends = defaultdict(list)
+    def group(p): return (p.get("ref") or p.get("name") or "", p.get("highway"))
+    for i, (p, c, lim) in enumerate(rows):
+        if group(p)[0]:
+            for e in (tuple(c[0]), tuple(c[-1])): ends[(group(p), e)].append(i)
+    def length(c):
+        return sum(math.hypot((b[0]-a[0]) * 111320 * math.cos(math.radians(a[1])), (b[1]-a[1]) * 110540) for a, b in zip(c, c[1:]))
+    new = {}
+    for i, (p, c, lim) in enumerate(rows):
+        g = group(p)
+        if lim or not g[0]: continue
+        found, total = [], length(c)
+        for e in (tuple(c[0]), tuple(c[-1])):
+            cur, at, got = i, e, 0
+            while total <= max_m:
+                nxt = [j for j in ends[(g, at)] if j != cur]
+                if not nxt: break
+                lims = {rows[j][2] for j in nxt}
+                if lims != {0}:
+                    got = lims.pop() if len(lims) == 1 else 0
+                    break
+                if len(nxt) != 1: break
+                cur = nxt[0]; cc = rows[cur][1]; total += length(cc)
+                at = tuple(cc[-1]) if tuple(cc[0]) == at else tuple(cc[0])
+            found.append(got)
+        if total <= max_m and found[0] and found[0] == found[1] and found[0] <= max_lim: new[i] = found[0]
+    return new
+
 def pieces(coords):
     """Puntos en 1e-5 grados; si un salto no cabe en int16 se meten puntos intermedios."""
     q = [(round(lat * 1e5), round(lon * 1e5)) for lon, lat in coords]
@@ -70,6 +114,7 @@ def pieces(coords):
 def main(src, dst):
     tiles = defaultdict(bytearray)
     ways = 0
+    rows, how, km = [], defaultdict(int), defaultdict(lambda: [0.0, 0.0])
     with open(src, encoding="utf-8") as f:
         for line in f:
             line = line.strip().lstrip("\x1e")
@@ -78,11 +123,19 @@ def main(src, dst):
             g = ft.get("geometry") or {}
             if g.get("type") != "LineString": continue
             props = ft.get("properties") or {}
-            cls = CLASS.get(props.get("highway"), 0)
-            if not cls: continue
-            lim = corrected(props.get("highway"), parse_limit(props.get("maxspeed")), g["coordinates"])
+            if not CLASS.get(props.get("highway"), 0): continue
+            v, why = tag_limit(props)
+            how[why or "sin límite"] += 1
+            keep = {k: props[k] for k in ("highway", "ref", "name") if k in props}
+            rows.append((keep, g["coordinates"], corrected(props.get("highway"), v, g["coordinates"])))
+    gaps = fill_gaps(rows)
+    how["hueco rellenado"] = len(gaps)
+    print("  origen del límite:", dict(how))
+    for i, (props, coords, lim) in enumerate(rows):
+            lim = lim or gaps.get(i, 0)
+            cls = CLASS[props["highway"]]
             ways += 1
-            for pc in pieces(g["coordinates"]):
+            for pc in pieces(coords):
                 lats = [p[0] for p in pc]; lons = [p[1] for p in pc]
                 rec = bytearray(struct.pack("<BBHii", lim, cls, len(pc), pc[0][0], pc[0][1]))
                 for a, b in zip(pc, pc[1:]):

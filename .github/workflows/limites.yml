@@ -25,6 +25,8 @@ jobs:
             extremadura|europe/spain/extremadura galicia|europe/spain/galicia islas-baleares|europe/spain/islas-baleares
             la-rioja|europe/spain/la-rioja madrid|europe/spain/madrid murcia|europe/spain/murcia navarra|europe/spain/navarra
             pais-vasco|europe/spain/pais-vasco ceuta|europe/spain/ceuta melilla|europe/spain/melilla canarias|africa/canary-islands"
+          # en una rama de prueba: solo Cataluña y sin publicar
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then REGIONES="cataluna|europe/spain/cataluna"; fi
           for item in $REGIONES; do
             r=${item%%|*}; path=${item#*|}
             if ! curl -sSfL --retry 5 --retry-delay 20 --retry-all-errors -o $r.pbf https://download.geofabrik.de/$path-latest.osm.pbf; then echo "::warning::$r no se pudo descargar"; continue; fi
@@ -35,9 +37,15 @@ jobs:
           done
           ls -la out
           # sin paquetes no se publica nada: una release vacía dejaría a la app sin «latest» que bajar
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then exit 0; fi
           n=$(ls out/*.mtl 2>/dev/null | wc -l); if [ "$n" -lt 15 ]; then echo "::error::Solo $n paquetes, no publico"; exit 1; fi
           du -ch out/*.mtl | tail -1
+      - name: Guardar la prueba
+        if: github.ref != 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with: { name: prueba, path: out/ }
       - name: Publicar (enlace fijo /releases/latest/download/<region>.mtl)
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: limites-${{ github.run_number }}
